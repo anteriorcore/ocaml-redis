@@ -363,28 +363,13 @@ module Common(IO: S.IO) = struct
       IO.return (Utils.List.filter_map (fun f -> Utils.String.split f ":") fields)
     | None   -> IO.return []
 
-  let connect spec =
-    (match spec with
-     | {host=socket; port=0} ->
-       IO.return (Unix.PF_UNIX, Unix.ADDR_UNIX socket)
-     | {host=host; port=port} ->
-       let port = string_of_int port in
-       let addr_info =
-         IO.getaddrinfo host port [AI_FAMILY PF_INET] >>= function
-         | ai::_ -> IO.return ai
-         | [] ->
-           IO.getaddrinfo host port [AI_FAMILY PF_INET6] >>= function
-           | ai::_ -> IO.return ai
-           | [] -> IO.fail (Failure "Could not resolve redis host!")
-       in
-       addr_info >|= fun {ai_family; ai_addr; _} -> (ai_family, ai_addr))
-    >>= fun (ai_family, ai_addr) ->
-    IO.connect ai_family ai_addr >>= fun fd ->
-    let in_ch = IO.in_channel_of_descr fd in
-    IO.return
-      { fd = fd;
-        in_ch = in_ch;
-        out_ch = IO.out_channel_of_descr fd;
+  let connect io spec =
+    IO.connect io spec.host spec.port >>= function
+    | { in_ch; out_ch; fd } ->
+    IO.return {
+        fd;
+        in_ch;
+        out_ch;
         cluster = empty_cluster;
         stream =
           let f _ =
@@ -399,8 +384,8 @@ module Common(IO: S.IO) = struct
        to close one of them *)
     IO.close connection.fd
 
-  let with_connection spec f =
-    connect spec >>= fun c ->
+  let with_connection io spec f =
+    connect io spec >>= fun c ->
     IO.catch
       (fun () ->
          f c >>= fun r ->
@@ -580,10 +565,10 @@ module type Mode = sig
   val return_key_value_multibulk : reply -> (string * string) list IO.t
   val return_opt_pair_multibulk : reply -> (string * string) option IO.t
   val return_info_bulk : reply -> (string * string) list IO.t
-  val connect : connection_spec -> connection IO.t
+  val connect : IO.io -> connection_spec -> connection IO.t
   val disconnect : connection -> unit IO.t
   val with_connection :
-    connection_spec -> (connection -> 'a IO.t) -> 'a IO.t
+    IO.io -> connection_spec -> (connection -> 'a IO.t) -> 'a IO.t
   val sort_command :
     ?by:string ->
     ?limit:int * int ->
@@ -702,7 +687,7 @@ module ClusterMode(IO : S.IO) = struct
       write connection.out_ch command >>= fun () ->
       read_reply_exn connection.in_ch >>= function
       | `Ask {slot=_; host; port} ->
-        connect {host; port} >>= fun connection_moved ->
+        connect (IO.fd2io connection.fd) {host; port} >>= fun connection_moved ->
         let res = loop connection_moved in
         disconnect connection_moved >>= fun () ->
         res
@@ -711,7 +696,7 @@ module ClusterMode(IO : S.IO) = struct
           try
             IO.return (ConnectionSpecMap.find {host; port} main_connection.cluster.connections)
           with Not_found ->
-            connect {host; port} >>= fun connection_moved ->
+            connect (IO.fd2io main_connection.fd) {host; port} >>= fun connection_moved ->
             main_connection.cluster.connections <- ConnectionSpecMap.add {host; port} connection_moved main_connection.cluster.connections;
             IO.return connection_moved
         end
@@ -1936,7 +1921,7 @@ module MakeClient(Mode: Mode) = struct
     let reply main_connection command = function
       | `Ask {slot=_; host; port} ->
         (* Printf.eprintf "create action ASK. new connection for slot %d %s:%d\n%!" slot host port; *)
-        connect {host; port} >>= fun connection_ask ->
+        connect (IO.fd2io main_connection.fd) {host; port} >>= fun connection_ask ->
         send_request connection_ask command >>= fun connection_ask ->
         IO.return (Ask (connection_ask, command))
       | `Moved {slot; host; port} ->
@@ -1946,7 +1931,7 @@ module MakeClient(Mode: Mode) = struct
             IO.return (ConnectionSpecMap.find {host; port} main_connection.cluster.connections)
           with Not_found ->
             (* Printf.eprintf "create action MOVED. connection is not existing. opening a new one.\n%!"; *)
-            connect {host; port} >>= fun connection_moved ->
+            connect (IO.fd2io main_connection.fd) {host; port} >>= fun connection_moved ->
             main_connection.cluster.connections <- ConnectionSpecMap.add {host; port} connection_moved main_connection.cluster.connections;
             IO.return connection_moved
         end

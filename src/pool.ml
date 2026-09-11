@@ -9,11 +9,12 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
   open IO
 
   type t = {
-    mutex: IO.mutex;
     condition: IO.condition; (* for threads waiting for a connection *)
+    mutex: IO.mutex;
     pool: Client.connection Queue.t; (* connections available *)
     spec: Client.connection_spec;
     size: int;
+    io: IO.io;
     mutable closed: bool; (* once true, no query accepted *)
   }
 
@@ -23,16 +24,17 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
   let rec init_conns (self:t) i : unit IO.t =
     if i<=0 then IO.return ()
     else (
-      Client.connect self.spec >>= fun c ->
+      Client.connect self.io self.spec >>= fun c ->
       Queue.push c self.pool;
       init_conns self (i-1)
     )
 
-  let create ~size spec : t IO.t =
+  let create ~size io spec : t IO.t =
     if size < 1 then invalid_arg "pool.create: size >= 1 required";
     let self = {
       mutex=IO.mutex_create ();
       condition=IO.condition_create();
+      io;
       pool=Queue.create ();
       spec;
       size;
@@ -55,8 +57,8 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
     in
     close_conns_in_pool_ ()
 
-  let with_pool ~size spec f : _ IO.t =
-    create ~size spec >>= fun pool ->
+  let with_pool ~size io spec f : _ IO.t =
+    create ~size io spec >>= fun pool ->
     IO.try_bind
       (fun () -> f pool)
       (fun x -> close pool >|= fun () -> x)
@@ -80,7 +82,7 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
 
   (* open a new connection and put it into the pool *)
   let reopen_conn_ (self:t) : unit IO.t =
-    Client.connect self.spec >>= release_conn_ self
+    Client.connect self.io self.spec >>= release_conn_ self
 
   let rec with_connection (self:t) (f: _ -> 'a IO.t) : 'a IO.t =
     if self.closed then IO.fail (Failure "pool closed")

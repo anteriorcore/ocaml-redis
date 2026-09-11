@@ -1,4 +1,4 @@
-module IO = struct
+module Unix_IO = struct
   type 'a t = 'a Lwt.t
 
   type fd = Lwt_unix.file_descr
@@ -58,6 +58,7 @@ module IO = struct
   let condition_broadcast c = Lwt_condition.broadcast c ()
 end
 
+module IO = Redis.Io.From_unix(Unix_IO)
 module Client = Redis.Client.Make(IO)
 module Cache = Redis.Cache.Make(IO)(Client)
 module Mutex = Redis.Mutex.Make(IO)(Client)

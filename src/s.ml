@@ -1,6 +1,7 @@
-module type IO = sig
+module type Base_IO = sig
   type 'a t
 
+  (** Actual network connection *)
   type fd
   type in_channel
   type out_channel
@@ -8,10 +9,15 @@ module type IO = sig
   type 'a stream
   type stream_count
 
-  val getaddrinfo : string -> string -> Unix.getaddrinfo_option list -> Unix.addr_info list t
-  val connect : Unix.socket_domain -> Unix.sockaddr -> fd t
-  val close : fd -> unit t
-  val sleep : float -> unit t
+  (** State for the IO itself which must persist across connections *)
+  type io
+
+  (** Return value for a single connection event *)
+  type connection = {
+      fd : fd ;
+      in_ch : in_channel ;
+      out_ch : out_channel ;
+    }
 
   val (>>=) : 'a t -> ('a -> 'b t) -> 'b t
   val (>|=) : 'a t -> ('a -> 'b) -> 'b t
@@ -23,8 +29,6 @@ module type IO = sig
   val run : 'a t -> 'a
   val atomic : (in_channel -> 'a t) -> in_channel -> 'a t
 
-  val in_channel_of_descr : fd -> in_channel
-  val out_channel_of_descr : fd -> out_channel
   val input_char : in_channel -> char t
   val really_input : in_channel -> bytes -> int -> int -> unit t
   val output_string : out_channel -> string -> unit t
@@ -48,6 +52,16 @@ module type IO = sig
   val condition_wait : condition -> mutex -> unit t
   val condition_signal : condition -> unit
   val condition_broadcast: condition -> unit
+
+  val close : fd -> unit t
+end
+
+module type IO = sig
+  include Base_IO
+
+  val fd2io : fd -> io
+  val sleep : io -> float -> unit t
+  val connect : io -> string -> int -> connection t
 end
 
 module type Client = sig
@@ -138,9 +152,9 @@ module type Client = sig
 
   (** {2 Connection handling } *)
 
-  val connect : connection_spec -> connection IO.t
+  val connect : IO.io -> connection_spec -> connection IO.t
   val disconnect : connection -> unit IO.t
-  val with_connection : connection_spec -> (connection -> 'a IO.t) -> 'a IO.t
+  val with_connection : IO.io -> connection_spec -> (connection -> 'a IO.t) -> 'a IO.t
   val stream : connection -> reply list IO.stream
 
   (** {2 Connection commands } *)
@@ -871,13 +885,13 @@ module type POOL = sig
 
   val size : t -> int
 
-  val create : size:int -> Client.connection_spec -> t IO.t
+  val create : size:int -> IO.io -> Client.connection_spec -> t IO.t
   (** Create a pool of [size] connections, using the given spec. *)
 
   val close : t -> unit IO.t
   (** Close all connections *)
 
-  val with_pool : size:int -> Client.connection_spec -> (t -> 'a IO.t) -> 'a IO.t
+  val with_pool : size:int -> IO.io -> Client.connection_spec -> (t -> 'a IO.t) -> 'a IO.t
   (** Create a pool of [size] connections, using the given spec,
       pass it to the callback, and then destroy it. *)
 

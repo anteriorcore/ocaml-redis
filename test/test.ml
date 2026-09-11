@@ -612,16 +612,16 @@ end = struct
     io_assert "read=0" ((=) 0) !has_read >>= fun () ->
     io_assert "not is-done" (fun x->not x) !is_done >>= fun () ->
 
-    IO.sleep 0.2 >>= fun () ->
+    IO.sleep (IO.fd2io conn) 0.2 >>= fun () ->
 
     Client.xadd conn key ["v", "1"] >>= fun _id ->
-    IO.sleep 0.2 >>= fun () ->
+    IO.sleep (IO.fd2io conn) 0.2 >>= fun () ->
 
     io_assert "read=1" ((=) 1) !has_read >>= fun () ->
     io_assert "not is-done" (fun x->not x) !is_done >>= fun () ->
 
     Client.xadd conn key ["v", "2"] >>= fun _id ->
-    IO.sleep 0.2 >>= fun () ->
+    IO.sleep (IO.fd2io conn) 0.2 >>= fun () ->
 
     io_assert "read=2" ((=) 1) !has_read >>= fun () ->
     io_assert "is-done" (fun x->x) !is_done >>= fun () ->

@@ -18,7 +18,7 @@ module Make(IO : S.IO)(Client : S.Client with module IO = IO) = struct
       Client.setnx conn mutex id >>= function
       | true -> Client.expire conn mutex ltime >>= fun _ -> IO.return ()
       | _ -> update_ttl () >>= fun _ ->
-        if Unix.time() < etime then IO.sleep(0.1) >>= loop
+        if Unix.time() < etime then IO.sleep (IO.fd2io conn.fd) 0.1 >>= loop
         else IO.fail (Error ("could not acquire lock " ^ mutex))
     in
     loop ()
