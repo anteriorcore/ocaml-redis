@@ -14,7 +14,9 @@ let
 
   localPackages =
     let contents = builtins.attrNames (builtins.readDir ../.);
-    in builtins.filter (strings.hasSuffix ".opam") contents;
+        supportsEio = lib.versionAtLeast (builtins.replaceStrings ["_"] ["."] ocamlVersion) "5.1";
+    in builtins.filter (name: strings.hasSuffix ".opam" name
+      && (name != "redis-eio.opam" || supportsEio)) contents;
 
   # list of dependencies with "with-test" flag manually
   testPackageNames = [ "ounit2" "containers" ];

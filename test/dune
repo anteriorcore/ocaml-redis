@@ -41,3 +41,14 @@
  (locks ../test)
  (package redis-sync)
  (action (run ./test_sync.exe -ci true -runner sequential)))
+
+(executable
+ (name test_eio)
+ (modules test_eio)
+ (libraries redis_test redis_eio eio_main))
+
+(alias
+ (name runtest)
+ (locks ../test)
+ (package redis-eio)
+ (action (run ./test_eio.exe -ci true -runner sequential)))

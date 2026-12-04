@@ -1,0 +1,4 @@
+(library
+ (name redis_eio)
+ (public_name redis-eio)
+ (libraries redis eio.unix cstruct camlp-streams))

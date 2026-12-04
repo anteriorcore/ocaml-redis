@@ -7,6 +7,7 @@ Changelog can be found in [CHANGES.md](/CHANGES.md) file.
 ## Dependencies
 
 - For `redis-lwt`, [Lwt](http://ocsigen.org/lwt/install) is needed.
+- The `redis-eio` package requires OCaml 5.1 or later and [Eio](https://github.com/ocaml-multicore/eio).
 
 ## Documentation
 
@@ -16,7 +17,7 @@ http://0xffea.github.io/ocaml-redis/
 
 ### Installation
 
-`ocaml-redis` implements synchronous and lwt clients. Each of them is in a separate package.
+`ocaml-redis` provides separate packages for the synchronous, Lwt and Eio clients.
 
 - synchronous version:
   ```
@@ -26,8 +27,34 @@ http://0xffea.github.io/ocaml-redis/
   ```
   opam install redis-lwt
   ```
+- Eio version:
+  ```
+  opam install redis-eio
+  ```
 
 **Note**: connections are not safe to share among threads.
+
+### Using Eio
+
+> [!note]
+> Originally one-shotted by “GPT-6.2-Astra high fast” on 2026-12-04)
+
+For an executable, install `eio_main` and add `(libraries redis-eio eio_main)` to its Dune stanza.
+
+```ocaml
+let () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let module Redis = Redis_eio.Make(struct
+    let sw = sw
+    let net = Eio.Stdenv.net env
+  end) in
+  let module C = Redis.Client in
+  C.with_connection (C.connection_spec "localhost") @@ fun conn ->
+  Printf.printf "Redis answered PING: %b\n" (C.ping conn)
+```
+
+`with_connection` closes the socket when the callback finishes. For concurrent requests from several fibers, use `Redis.Pool.with_connection` to give each caller exclusive use of a connection.
 
 ## Contribution
 
