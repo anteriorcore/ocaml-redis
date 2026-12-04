@@ -27,6 +27,12 @@
 (alias
  (name runtest)
  (locks ../test)
+ (package redis-eio)
+ (action (run ./test_eio.exe -ci true -runner sequential)))
+
+(alias
+ (name runtest)
+ (locks ../test)
  (package redis-lwt)
  (action (run ./test_lwt.exe -ci true -runner sequential)))
 

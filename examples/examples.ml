@@ -1,3 +1,4 @@
+open Subscribe_eio
 open Subscribe_sync
 open Subscribe_lwt
 
@@ -6,6 +7,7 @@ let port = ref 63791
 let n = ref 100_000
 
 let names = [
+  "subscribe_eio", (fun () -> subscribe_eio !host !port);
   "subscribe_sync", (fun () -> subscribe_sync !host !port);
   "subscribe_lwt", (fun () -> subscribe_lwt !host !port);
   "bench_merge_sort", (fun () -> Bench_merge_sort.run ~n:!n !host !port);

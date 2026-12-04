@@ -1,0 +1,10 @@
+(library
+ (name redis_eio)
+ (wrapped false)
+ (public_name redis-eio)
+ (flags :standard -safe-string -warn-error -3)
+ (libraries
+  eio_main
+  redis
+  unix
+  ))
