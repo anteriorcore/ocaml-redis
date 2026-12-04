@@ -12,6 +12,7 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
     mutex: IO.mutex;
     condition: IO.condition; (* for threads waiting for a connection *)
     pool: Client.connection Queue.t; (* connections available *)
+    mutable vacant: int; (* available slots that need a new connection *)
     spec: Client.connection_spec;
     size: int;
     mutable closed: bool; (* once true, no query accepted *)
@@ -34,6 +35,7 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
       mutex=IO.mutex_create ();
       condition=IO.condition_create();
       pool=Queue.create ();
+      vacant=0;
       spec;
       size;
       closed = false;
@@ -42,18 +44,14 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
     IO.return self
 
   let close (self:t) : unit IO.t =
-    self.closed <- true; (* should always be atomic *)
-    (* wake up waiters eagerly, to have them die earlier *)
-    IO.condition_broadcast self.condition;
-    (* close remaining connections *)
-    let rec close_conns_in_pool_ () =
+    let rec drain () =
       if Queue.is_empty self.pool then IO.return ()
-      else (
-        let c = Queue.pop self.pool in
-        Client.disconnect c >>= close_conns_in_pool_
-      )
+      else Client.disconnect (Queue.pop self.pool) >>= drain
     in
-    close_conns_in_pool_ ()
+    IO.mutex_with self.mutex (fun () ->
+        self.closed <- true;
+        IO.condition_broadcast self.condition;
+        drain ())
 
   let with_pool ~size spec f : _ IO.t =
     create ~size spec >>= fun pool ->
@@ -62,54 +60,44 @@ module Make(IO : S.IO)(Client : S.Client with module IO=IO)
       (fun x -> close pool >|= fun () -> x)
       (fun e -> close pool >>= fun () -> IO.fail e)
 
-  (* release a connection back into the pool, or close it if the
-     pool is closed. *)
-  let release_conn_ (self:t) (c:Client.connection) : unit IO.t =
-    IO.mutex_with self.mutex
-      (fun () ->
-         if self.closed then (
-           (* close connection *)
-           Client.disconnect c
-         ) else (
-           (* release connection, and potentially wake up a waiter to grab it *)
-           Queue.push c self.pool;
-           IO.condition_signal self.condition;
-           IO.return ()
-         )
-      )
+  let release_slot self conn =
+    IO.mutex_with self.mutex (fun () ->
+        if self.closed then (
+          match conn with
+          | Some c -> Client.disconnect c
+          | None -> IO.return ()
+        ) else (
+          (match conn with
+           | Some c -> Queue.push c self.pool
+           | None -> self.vacant <- self.vacant + 1);
+          IO.condition_signal self.condition;
+          IO.return ()
+        ))
 
-  (* open a new connection and put it into the pool *)
-  let reopen_conn_ (self:t) : unit IO.t =
-    Client.connect self.spec >>= release_conn_ self
+  let acquire self =
+    let rec take_slot () =
+      if self.closed then IO.fail (Failure "pool closed")
+      else if not (Queue.is_empty self.pool) then IO.return (Some (Queue.pop self.pool))
+      else if self.vacant > 0 then (
+        self.vacant <- self.vacant - 1;
+        IO.return None
+      ) else IO.condition_wait self.condition self.mutex >>= take_slot
+    in
+    IO.mutex_with self.mutex take_slot >>= function
+    | Some c -> IO.return c
+    | None ->
+      IO.catch (fun () -> Client.connect self.spec)
+        (fun e -> release_slot self None >>= fun () -> IO.fail e)
 
-  let rec with_connection (self:t) (f: _ -> 'a IO.t) : 'a IO.t =
-    if self.closed then IO.fail (Failure "pool closed")
-    else (
-      (* try to acquire a connection *)
-      IO.mutex_with self.mutex
-        (fun () ->
-           if Queue.is_empty self.pool then (
-             IO.condition_wait self.condition self.mutex >|= fun () ->
-             None
-           ) else (
-             let c = Queue.pop self.pool in
-             IO.return (Some c)
-           ))
-      >>= function
-      | None -> with_connection self f (* try again *)
-      | Some c ->
-        (* run [f c], and be sure to cleanup afterwards *)
-        IO.try_bind
-          (fun () -> f c)
-          (fun x -> release_conn_ self c >|= fun () -> x)
-          (fun e ->
-             (* close [c] and reopen a new one instead;
-                could have been interrupted during a transfer! *)
-             let fut1 = reopen_conn_ self in
-             let fut2 = Client.disconnect c in
-             fut1 >>= fun () ->
-             fut2 >>= fun () ->
-             IO.fail e)
-    )
+  let with_connection self f =
+    acquire self >>= fun c ->
+    IO.try_bind (fun () -> f c)
+      (fun x -> release_slot self (Some c) >|= fun () -> x)
+      (fun e ->
+         (* A transfer may have been interrupted. Retire the socket and
+            preserve the borrower's exception even if closing also fails. *)
+         IO.catch (fun () -> Client.disconnect c) (fun _ -> IO.return ()) >>= fun () ->
+         release_slot self None >>= fun () ->
+         IO.fail e)
 
 end

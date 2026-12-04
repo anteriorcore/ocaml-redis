@@ -85,11 +85,40 @@ module Test_lwt_fib = struct
          else Lwt.return ())
 end
 
+let test_pool_reconnect ctxt =
+  let module C = Redis_lwt.Client in
+  let module P = Redis_lwt.Pool in
+  let exception Borrower_failed in
+  let socket = Test.redis_test_socket () in
+  let target =
+    if Filename.is_relative socket then Filename.concat (Sys.getcwd ()) socket
+    else socket
+  in
+  let alias = Filename.concat (bracket_tmpdir ctxt) "redis.sock" in
+  let restore () = Unix.symlink target alias in
+  restore ();
+  let spec = C.connection_spec_unix_socket alias in
+  Lwt_main.run @@ P.with_pool ~size:1 spec @@ fun pool ->
+  Lwt.try_bind
+    (fun () -> P.with_connection pool (fun _ ->
+         Unix.unlink alias;
+         Lwt.fail Borrower_failed))
+    (fun () -> assert_failure "expected borrower to fail")
+    Lwt.return >>= fun borrower_error ->
+  restore ();
+  C.with_connection spec C.ping >>= fun fresh ->
+  assert_bool "fresh connection can ping after recovery" fresh;
+  assert_equal 1 (P.size pool);
+  Lwt_unix.with_timeout 2. (fun () -> P.with_connection pool C.ping) >|= fun pooled ->
+  assert_bool "same pool can ping after recovery" pooled;
+  assert_equal ~printer:Printexc.to_string Borrower_failed borrower_error
+
 let suite =
   "lwt" >::: [
     Test_lwt.suite "simple";
     Test_lwt_cluster.suite "cluster";
     Test_lwt_fib.suite;
+    "pool reconnect after outage" >:: test_pool_reconnect;
   ]
 
 let () =

@@ -870,6 +870,7 @@ module type POOL = sig
   type t
 
   val size : t -> int
+  (** Configured connection capacity, including checked-out and vacant slots. *)
 
   val create : size:int -> Client.connection_spec -> t IO.t
   (** Create a pool of [size] connections, using the given spec. *)
@@ -883,5 +884,8 @@ module type POOL = sig
 
   val with_connection : t -> (Client.connection -> 'a IO.t) -> 'a IO.t
   (** Temporarily require a connection to perform some operation.
-      The connection must not escape the scope of the callback *)
+      The connection must not escape the scope of the callback.
+      If the callback raises, its connection is discarded and its slot
+      becomes available for reconnection on checkout. A failed connection
+      attempt propagates to that caller and leaves the slot available. *)
 end
